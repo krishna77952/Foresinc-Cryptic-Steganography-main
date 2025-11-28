@@ -1,0 +1,13 @@
+<h2>Forensic Logs</h2>
+<table border="1">
+    <tr><th>Time</th><th>User</th><th>Action</th><th>Details</th><th>Hash</th></tr>
+    {% for log in logs %}
+    <tr>
+        <td>{{ log.Timestamp }}</td>
+        <td>{{ log.User }}</td>
+        <td>{{ log.Action }}</td>
+        <td>{{ log.Details }}</td>
+        <td>{{ log.Hash }}</td>
+    </tr>
+    {% endfor %}
+</table>

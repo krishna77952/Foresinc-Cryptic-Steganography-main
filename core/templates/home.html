@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Forensics & Cryptic Communication</title>
+  <style>
+    :root{--bg:#0f172a;--panel:#111827;--muted:#1f2937;--text:#e5e7eb;--accent:#22d3ee;--accent-2:#a78bfa;--danger:#ef4444}
+    *{box-sizing:border-box;font-family:Inter,system-ui,Segoe UI,Roboto,Arial}
+    body{margin:0;background:linear-gradient(180deg,#0b1220, #0f172a);color:var(--text)}
+    .wrap{max-width:1100px;margin:0 auto;padding:32px}
+    .card{background:linear-gradient(180deg,#101828,#0b1220);border:1px solid #1f2937;border-radius:16px;box-shadow:0 10px 40px rgba(2,6,23,.6);overflow:hidden}
+    .header{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid #1f2937}
+    .brand{display:flex;gap:10px;align-items:center}
+    .dot{width:10px;height:10px;border-radius:999px;background:radial-gradient(circle at 30% 30%, var(--accent), var(--accent-2))}
+    .tabs{display:flex;gap:8px;background:#0b1220;padding:6px;border-radius:10px;border:1px solid #1f2937}
+    .tab{padding:8px 14px;border-radius:8px;color:#9ca3af;cursor:pointer;border:1px solid transparent}
+    .tab.active{background:linear-gradient(180deg,#0f172a,#0b1220);color:#fff;border-color:#1f2937}
+    .grid{display:grid;grid-template-columns:1fr;gap:16px;padding:20px}
+    @media(min-width:900px){.grid{grid-template-columns:1.05fr .95fr}}
+    .panel{background:linear-gradient(180deg,#0b1220,#0a0f1c);border:1px solid #1f2937;border-radius:12px;padding:18px}
+    .title{font-size:18px;margin:0 0 2px}
+    .sub{color:#9ca3af;font-size:13px;margin:0 0 14px}
+    .field{display:flex;flex-direction:column;gap:6px;margin:10px 0}
+    label{font-size:13px;color:#cbd5e1}
+    input{background:#0a1020;border:1px solid #1f2937;border-radius:8px;color:#e5e7eb;padding:10px 12px}
+    .row{display:flex;gap:10px}
+    .btn{background:linear-gradient(180deg,#0ea5e9,#06b6d4);color:#fff;border:none;border-radius:10px;padding:10px 14px;cursor:pointer}
+    .btn.alt{background:linear-gradient(180deg,#7c3aed,#6d28d9)}
+    .btn.ghost{background:transparent;border:1px solid #334155;color:#cbd5e1}
+    .btn.danger{background:linear-gradient(180deg,#ef4444,#dc2626)}
+    .muted{color:#94a3b8;font-size:13px}
+    .hide{display:none}
+    .list{display:flex;flex-direction:column;gap:8px}
+    .item{border:1px solid #1f2937;background:#0b1220;border-radius:10px;padding:10px}
+    .k{color:#9ca3af}
+    .v{color:#e5e7eb}
+  </style>
+  <script>
+    const api = async (path, method='GET', body=null, isJSON=true) => {
+      const opts = { method, credentials:'include', headers:{} };
+      if (body) {
+        if (isJSON) { opts.headers['Content-Type']='application/json'; opts.body = JSON.stringify(body); }
+        else { opts.body = body; }
+      }
+      const res = await fetch(path, opts);
+      let data=null; try{ data = await res.json(); }catch(e){}
+      return { ok: res.ok, status: res.status, data };
+    };
+    const $ = sel => document.querySelector(sel);
+    const show = (id, on=true) => { const el=$(id); if(!el) return; el.classList[on?'remove':'add']('hide'); };
+    const setTab = (t) => {
+      document.querySelectorAll('.tab').forEach(el=>el.classList.remove('active'));
+      if(t==='login'){ $('#tab-login').classList.add('active'); show('#form-login', true); show('#form-register', false); }
+      else { $('#tab-register').classList.add('active'); show('#form-login', false); show('#form-register', true); }
+    };
+    const state = { user: null };
+    const fillDashboard = () => {
+      $('#user-name').textContent = state.user?.name || state.user?.email || 'User';
+      $('#user-email').textContent = state.user?.email || '';
+    };
+    const toDashboard = () => { show('#auth', false); show('#dash', true); fillDashboard(); fetchLogs(); };
+    const toAuth = () => { show('#dash', false); show('#auth', true); setTab('login'); };
+    const fetchMe = async () => {
+      const r = await api('/api/user');
+      if (r.ok && r.data?.success) { state.user = r.data.user; toDashboard(); }
+      else { state.user = null; toAuth(); }
+    };
+    const onLogin = async (e) => {
+      e.preventDefault();
+      const email = $('#login-email').value.trim();
+      const password = $('#login-password').value;
+      if (!email || !password) return alert('Email and password are required');
+      const r = await api('/api/login','POST',{email,password});
+      if (r.ok && r.data?.success){ state.user = r.data.user; toDashboard(); }
+      else alert(r.data?.error || 'Login failed');
+    };
+    const onRegister = async (e) => {
+      e.preventDefault();
+      const name = $('#reg-name').value.trim();
+      const email = $('#reg-email').value.trim();
+      const password = $('#reg-password').value;
+      if (!email || !password) return alert('Email and password are required');
+      const r = await api('/api/register','POST',{name,email,password});
+      if (r.ok && r.data?.success){ state.user = r.data.user; toDashboard(); }
+      else alert(r.data?.error || 'Register failed');
+    };
+    const onLogout = async () => {
+      await api('/api/logout','POST',{});
+      state.user = null; toAuth();
+    };
+    const fetchLogs = async () => {
+      const r = await api('/api/logs/');
+      const box = $('#logs'); box.innerHTML = '';
+      if (r.ok && r.data?.success){
+        (r.data.logs||[]).slice(0,10).forEach(l=>{
+          const div=document.createElement('div');
+          div.className='item';
+          div.innerHTML = `<div><span class="k">${l.Timestamp}</span></div>
+                           <div><span class="v">${l.User}</span> — ${l.Action}</div>
+                           <div class="muted">${l.Details}</div>`;
+          box.appendChild(div);
+        });
+      }
+    };
+    window.addEventListener('DOMContentLoaded', ()=>{
+      $('#tab-login').addEventListener('click', ()=>setTab('login'));
+      $('#tab-register').addEventListener('click', ()=>setTab('register'));
+      $('#form-login').addEventListener('submit', onLogin);
+      $('#form-register').addEventListener('submit', onRegister);
+      $('#btn-logout').addEventListener('click', onLogout);
+      setTab('login'); fetchMe();
+    });
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="header">
+        <div class="brand"><div class="dot"></div><strong>Forensics & Cryptic</strong></div>
+        <div class="tabs">
+          <button id="tab-login" class="tab">Login</button>
+          <button id="tab-register" class="tab">Register</button>
+        </div>
+      </div>
+
+      <div id="auth" class="grid">
+        <div class="panel">
+          <h3 class="title">Welcome back</h3>
+          <p class="sub">Sign in to continue</p>
+          <form id="form-login">
+            <div class="field"><label for="login-email">Email</label><input id="login-email" type="email" autocomplete="email" required /></div>
+            <div class="field"><label for="login-password">Password</label><input id="login-password" type="password" autocomplete="current-password" required /></div>
+            <div class="row"><button class="btn" type="submit">Login</button></div>
+          </form>
+        </div>
+        <div class="panel">
+          <h3 class="title">Create account</h3>
+          <p class="sub">Join the workspace</p>
+          <form id="form-register" class="hide">
+            <div class="field"><label for="reg-name">Name</label><input id="reg-name" type="text" autocomplete="name" /></div>
+            <div class="field"><label for="reg-email">Email</label><input id="reg-email" type="email" autocomplete="email" required /></div>
+            <div class="field"><label for="reg-password">Password</label><input id="reg-password" type="password" autocomplete="new-password" required /></div>
+            <div class="row"><button class="btn alt" type="submit">Register</button></div>
+          </form>
+        </div>
+      </div>
+
+      <div id="dash" class="grid hide">
+        <div class="panel">
+          <h3 class="title">Dashboard</h3>
+          <p class="sub">Signed in as <span id="user-name"></span> <span class="muted">(<span id="user-email"></span>)</span></p>
+          <div class="row" style="margin:10px 0 16px">
+            <button id="btn-logout" class="btn danger">Logout</button>
+          </div>
+          <div class="list">
+            <div class="item">
+              <strong>Actions</strong>
+              <div class="muted">Use the API endpoints from your client app:</div>
+              <div class="muted">POST /api/encrypt/ • POST /api/decrypt/ • GET /api/logs • POST /api/watermark/</div>
+            </div>
+            <div class="item">
+              <strong>Activity (latest)</strong>
+              <div id="logs" class="list"></div>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <h3 class="title">Analytics</h3>
+          <p class="sub">Placeholders for future metrics</p>
+          <div class="muted">• Total encryptions, decryptions, watermarks</div>
+          <div class="muted">• Recent presets used</div>
+          <div class="muted">• Storage usage</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

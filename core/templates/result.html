@@ -1,0 +1,15 @@
+<h2>Result:</h2>
+<p>{{ output }}</p>
+
+{% if is_encryption and encrypted_image_path %}
+<div style="margin: 20px 0;">
+    <h3>Download Encrypted Image:</h3>
+    <a href="/media/{{ encrypted_image_path|cut:'media/' }}" download class="download-btn">
+        <button type="button" style="background-color: #4CAF50; color: white; padding: 10px 20px; border: none; border-radius: 5px; cursor: pointer; font-size: 16px;">
+            📥 Download Encrypted Image
+        </button>
+    </a>
+</div>
+{% endif %}
+
+<a href="/">Back to Home</a>

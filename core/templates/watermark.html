@@ -1,0 +1,279 @@
+<h2>Watermark Image</h2>
+<form method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Apply Watermark</button>
+</form>
+
+<hr>
+
+<h3>Client-side Preview (before upload)</h3>
+<p style="margin:4px 0;">Select a base image and optional watermark to preview locally. This does not upload files.</p>
+<canvas id="previewCanvas" style="max-width:100%; width:100%; border:1px solid #ccc; background:#f9f9f9"></canvas>
+<div style="margin:8px 0;">
+  <button id="refreshPreview" type="button">Refresh Preview</button>
+  <span id="previewInfo" style="margin-left:8px; color:#666;"></span>
+  <div style="font-size:12px;color:#666;margin-top:4px;">Preview supports both text and image watermark. Scale is relative to base width.</div>
+  <div id="wmFileWarn" style="display:none; color:#c00; font-size:12px;">Note: Using both Text and Watermark Image will prioritize the image.</div>
+  <div id="previewWarn" style="display:none; color:#c00; font-size:12px;">Please select a base image to preview.</div>
+</div>
+
+<hr>
+
+<h3>Batch Watermarking</h3>
+<p style="margin:4px 0;">Process multiple images with the current options. Uses the API directly.</p>
+<input id="batchImages" name="images" type="file" accept="image/*" multiple>
+<div style="margin:8px 0;">
+  <button id="runBatch" type="button">Process Batch</button>
+  <span id="batchStatus" style="margin-left:8px; color:#666;"></span>
+</div>
+<ul id="batchResults"></ul>
+
+<hr>
+
+<h3>Presets</h3>
+<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+  <select id="presetSelect" style="min-width:180px;"></select>
+  <button id="loadPreset" type="button">Load Preset</button>
+  <input id="presetName" type="text" placeholder="Preset name" style="min-width:180px;">
+  <button id="savePreset" type="button">Save Preset</button>
+  <span id="presetStatus" style="margin-left:8px; color:#666;"></span>
+  <div style="font-size:12px;color:#666;">Presets store: position, opacity, scale, and optional text.</div>
+  <div style="font-size:12px;color:#666;">Watermark image file is not stored; re-select it when needed.</div>
+</div>
+
+{% if processed_url %}
+<hr>
+<h3>Server Output</h3>
+<img src="{{ processed_url }}" alt="Watermarked Image" style="max-width: 100%; height: auto; border: 1px solid #ccc;" />
+<div style="margin: 12px 0;">
+  <a href="{{ processed_url }}" download>
+    <button type="button" style="background-color: #4CAF50; color: white; padding: 10px 20px; border: none; border-radius: 5px; cursor: pointer; font-size: 16px;">
+      Download Watermarked Image
+    </button>
+  </a>
+  <span style="margin-left:8px; color:#666;">Saved in media/ as {{ processed_filename }}</span>
+
+</div>
+{% endif %}
+
+<a href="/">Back to Home</a>
+
+<script>
+// Helpers to access form controls rendered by Django with ids like id_fieldname
+const $ = (id) => document.getElementById(id);
+const imgInput = $('id_image');
+const wmInput = $('id_watermark_image');
+const textInput = $('id_text');
+const posInput = $('id_position');
+const opacityInput = $('id_opacity');
+const scaleInput = $('id_scale');
+
+const canvas = $('previewCanvas');
+const ctx = canvas.getContext('2d');
+
+function readFileAsImage(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = reader.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+async function drawPreview() {
+  const warn = $('previewWarn');
+  warn.style.display = 'none';
+  if (!imgInput || !imgInput.files || imgInput.files.length === 0) {
+    warn.style.display = 'block';
+    return;
+  }
+  const baseFile = imgInput.files[0];
+  const baseImg = await readFileAsImage(baseFile);
+
+  // set canvas dimensions
+  const maxW = Math.min(1200, baseImg.width);
+  const scale = maxW / baseImg.width;
+  const drawW = Math.round(baseImg.width * scale);
+  const drawH = Math.round(baseImg.height * scale);
+  canvas.width = drawW;
+  canvas.height = drawH;
+
+  // draw base
+  ctx.clearRect(0, 0, drawW, drawH);
+  ctx.drawImage(baseImg, 0, 0, drawW, drawH);
+
+  // overlay watermark image or text
+  const pos = posInput ? posInput.value : 'bottom-right';
+  const opacity = opacityInput ? (parseInt(opacityInput.value || '40') / 100) : 0.4;
+  const percent = scaleInput ? parseInt(scaleInput.value || '25') : 25;
+
+  const wmWarn = $('wmFileWarn');
+  const hasWmFile = wmInput && wmInput.files && wmInput.files.length > 0;
+  const hasText = textInput && textInput.value && textInput.value.trim().length > 0;
+  wmWarn.style.display = (hasWmFile && hasText) ? 'block' : 'none';
+
+  if (hasWmFile) {
+    const wmFile = wmInput.files[0];
+    const wmImg = await readFileAsImage(wmFile);
+    const targetW = Math.max(1, Math.round(drawW * (percent / 100)));
+    const aspect = wmImg.height / wmImg.width;
+    const targetH = Math.max(1, Math.round(targetW * aspect));
+    const {x, y} = computePosition(drawW, drawH, targetW, targetH, pos);
+    ctx.globalAlpha = opacity;
+    ctx.drawImage(wmImg, x, y, targetW, targetH);
+    ctx.globalAlpha = 1.0;
+  } else if (hasText) {
+    const t = textInput.value;
+    // approx font size similar to backend logic
+    const fontSize = Math.max(10, Math.round(drawW * (percent / 100) * 0.15));
+    ctx.font = `${fontSize}px Arial, DejaVu Sans, sans-serif`;
+    ctx.fillStyle = `rgba(255,255,255,${opacity})`;
+    const metrics = ctx.measureText(t);
+    const tw = Math.ceil(metrics.width);
+    const th = Math.ceil(fontSize * 1.2);
+    const {x, y} = computePosition(drawW, drawH, tw, th, pos);
+    ctx.fillText(t, x, y + th);
+  }
+
+  $('previewInfo').textContent = `${drawW}×${drawH}px preview`;
+}
+
+function computePosition(bw, bh, ww, wh, position, margin=10) {
+  let x = margin, y = margin;
+  switch(position) {
+    case 'top-right': x = bw - ww - margin; y = margin; break;
+    case 'bottom-left': x = margin; y = bh - wh - margin; break;
+    case 'center': x = Math.floor((bw - ww)/2); y = Math.floor((bh - wh)/2); break;
+    case 'bottom-right': x = bw - ww - margin; y = bh - wh - margin; break;
+    case 'top-left':
+    default: x = margin; y = margin; break;
+  }
+  return {x,y};
+}
+
+// Bind events
+['change','input'].forEach(evt => {
+  if (imgInput) imgInput.addEventListener(evt, drawPreview);
+  if (wmInput) wmInput.addEventListener(evt, drawPreview);
+  if (textInput) textInput.addEventListener(evt, drawPreview);
+  if (posInput) posInput.addEventListener(evt, drawPreview);
+  if (opacityInput) opacityInput.addEventListener(evt, drawPreview);
+  if (scaleInput) scaleInput.addEventListener(evt, drawPreview);
+});
+$('refreshPreview').addEventListener('click', drawPreview);
+
+// Batch processing via API
+async function runBatch() {
+  const status = $('batchStatus');
+  const list = $('batchResults');
+  list.innerHTML = '';
+  status.textContent = 'Processing...';
+
+  const files = $('batchImages').files;
+  if (!files || files.length === 0) {
+    status.textContent = 'Select images to process.';
+    return;
+  }
+
+  const form = new FormData();
+  for (const f of files) form.append('images', f);
+  if (wmInput && wmInput.files && wmInput.files[0]) form.append('watermark_image', wmInput.files[0]);
+  if (textInput && textInput.value) form.append('text', textInput.value);
+  if (posInput) form.append('position', posInput.value);
+  if (opacityInput) form.append('opacity', opacityInput.value);
+  if (scaleInput) form.append('scale', scaleInput.value);
+
+  try {
+    const resp = await fetch('/api/watermark/batch/', { method: 'POST', body: form });
+    const data = await resp.json();
+    if (!data.success) throw new Error(data.error || 'Failed');
+    for (const item of data.results) {
+      const li = document.createElement('li');
+      li.innerHTML = `<a href="${item.download_url}" download>${item.filename}</a>`;
+      list.appendChild(li);
+    }
+    status.textContent = `Done. Processed ${data.results.length} images.`;
+  } catch (e) {
+    status.textContent = 'Error: ' + (e.message || e);
+  }
+}
+$('runBatch').addEventListener('click', runBatch);
+
+// Presets API
+async function loadPresets() {
+  const sel = $('presetSelect');
+  sel.innerHTML = '';
+  try {
+    const resp = await fetch('/api/presets/');
+    const data = await resp.json();
+    if (data.success) {
+      const presets = data.presets || {};
+      const keys = Object.keys(presets);
+      if (keys.length === 0) {
+        const opt = document.createElement('option');
+        opt.textContent = 'No presets saved';
+        opt.value = '';
+        sel.appendChild(opt);
+      } else {
+        for (const k of keys) {
+          const opt = document.createElement('option');
+          opt.textContent = k;
+          opt.value = k;
+          sel.appendChild(opt);
+        }
+      }
+      sel.dataset.raw = JSON.stringify(presets);
+    }
+  } catch (e) {
+    // ignore
+  }
+}
+
+function applyPreset() {
+  const sel = $('presetSelect');
+  const raw = sel.dataset.raw ? JSON.parse(sel.dataset.raw) : {};
+  const name = sel.value;
+  const p = raw[name];
+  if (!p) return;
+  if (posInput) posInput.value = p.position || 'bottom-right';
+  if (opacityInput) opacityInput.value = String(p.opacity ?? 40);
+  if (scaleInput) scaleInput.value = String(p.scale ?? 25);
+  if (textInput) textInput.value = p.text || '';
+  drawPreview();
+  $('presetStatus').textContent = `Loaded preset "${name}"`;
+}
+
+async function savePreset() {
+  const name = $('presetName').value.trim();
+  if (!name) { $('presetStatus').textContent = 'Enter a preset name'; return; }
+  const form = new FormData();
+  form.append('name', name);
+  if (posInput) form.append('position', posInput.value);
+  if (opacityInput) form.append('opacity', opacityInput.value);
+  if (scaleInput) form.append('scale', scaleInput.value);
+  if (textInput) form.append('text', textInput.value || '');
+  try {
+    const resp = await fetch('/api/presets/save/', { method: 'POST', body: form });
+    const data = await resp.json();
+    if (!data.success) throw new Error(data.error || 'Failed');
+    $('presetStatus').textContent = 'Preset saved';
+    await loadPresets();
+  } catch (e) {
+    $('presetStatus').textContent = 'Error: ' + (e.message || e);
+  }
+}
+
+$('loadPreset').addEventListener('click', applyPreset);
+$('savePreset').addEventListener('click', savePreset);
+
+// Initial
+loadPresets();
+// Attempt initial preview (no-op if no image chosen)
+setTimeout(drawPreview, 0);
+</script>
